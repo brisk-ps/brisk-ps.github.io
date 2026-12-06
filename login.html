@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تسجيل الدخول | BRISK</title>
+  <meta name="theme-color" content="#4C2481" />
+  <link rel="icon" href="./brisk-logo.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="auth-card">
+    <div class="logo-box">
+      <a href="./index.html"><img src="./brisk-logo.png" alt="BRISK" /></a>
+    </div>
+    <div class="brand-heading">BRISK</div>
+    <h1>تسجيل الدخول</h1>
+    <p class="subtitle">أدخل بيانات حسابك للوصول إلى حسابك في شركة بريسك</p>
+    <div id="loginAlert" class="alert-box"></div>
+    <div id="loginResendWrap" style="display:none;margin-bottom:14px;display:none;gap:8px;flex-direction:column;">
+      <button type="button" id="loginGoOtpBtn" class="btn btn-gold">🔑 إدخال رمز التحقق (6 أرقام)</button>
+      <button type="button" id="loginResendBtn" class="btn btn-outline">📧 إعادة إرسال رمز التحقق إلى البريد الإلكتروني</button>
+      <button type="button" class="btn-wa-smart" onclick="openBriskSmartWhatsApp({ email: unconfirmedEmail || document.getElementById('email').value.trim(), issue: 'حسابي بانتظار تأكيد البريد الإلكتروني (لم يصلني رمز التحقق OTP)' })">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        <span>مساعدة واتساب الذكية لتفعيل الحساب</span>
+      </button>
+    </div>
+
+    <form id="loginForm">
+      <div class="form-group">
+        <label for="email">البريد الإلكتروني</label>
+        <input id="email" type="email" class="form-control" dir="ltr" placeholder="name@example.com" required autocomplete="email" />
+      </div>
+      <div class="form-group">
+        <label for="password">كلمة المرور</label>
+        <div class="input-wrap">
+          <input id="password" type="password" class="form-control" dir="ltr" placeholder="••••••••" required autocomplete="current-password" />
+          <button type="button" class="pass-toggle" onclick="togglePass('password', this)" aria-label="إظهار أو إخفاء كلمة المرور">👁️</button>
+        </div>
+      </div>
+      <div class="links-row">
+        <a href="./change-password.html">تغيير كلمة المرور</a>
+        <a href="./forgot-password.html">نسيت كلمة المرور؟</a>
+      </div>
+      <button type="submit" id="loginBtn" class="btn btn-primary">تسجيل الدخول</button>
+    </form>
+
+    <div style="text-align:center;margin-top:18px;font-size:14px;">
+      ليس لديك حساب؟ <a href="./signup.html" class="text-link">إنشاء حساب جديد</a>
+      <span style="margin:0 6px;color:#ccc;">|</span>
+      <a href="./index.html" class="text-link">BRISK</a>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./supabase-config.js"></script>
+  <script>
+    const ROLE_DESTINATIONS = {
+      student: "./student-portal.html",
+      trainer: "./trainer-portal.html",
+      employee: "./employee-portal.html",
+      admin: "./admin-dashboard.html",
+      super_admin: "./admin-dashboard.html"
+    };
+
+    const MAX_ATTEMPTS = 5;
+    const LOCK_MS = 60 * 1000;
+    let unconfirmedEmail = "";
+
+    function getLockState() {
+      try {
+        return JSON.parse(sessionStorage.getItem("brisk_login_guard") || '{"count":0,"until":0}');
+      } catch {
+        return { count: 0, until: 0 };
+      }
+    }
+
+    function setLockState(obj) {
+      try { sessionStorage.setItem("brisk_login_guard", JSON.stringify(obj)); } catch (_) {}
+    }
+
+
+    const urlP = new URLSearchParams(window.location.search);
+    if (urlP.get("email")) document.getElementById("email").value = urlP.get("email");
+    if (urlP.get("course")) { try { const obj = JSON.stringify({ id: urlP.get("course"), title: "" }); localStorage.setItem("brisk_intended_course", obj); sessionStorage.setItem("brisk_intended_course", obj); } catch (_) {} }
+    if (urlP.get("verified") === "1") {
+      showAlert("loginAlert", "تم تأكيد بريدك الإلكتروني وحفظ بياناتك بنجاح! يمكنك الآن تسجيل الدخول.", "success");
+    }
+    if (urlP.get("suspended") === "1") {
+      showAlert("loginAlert", "حسابك موقوف حالياً من قِبل الإدارة. يرجى التواصل مع فريق BRISK.");
+    }
+    document.getElementById("loginGoOtpBtn").addEventListener("click", () => {
+      const em = unconfirmedEmail || document.getElementById("email").value.trim();
+      window.location.href = `./verify-otp.html?mode=signup&email=${encodeURIComponent(em)}`;
+    });
+
+    document.getElementById("loginResendBtn").addEventListener("click", async () => {
+      if (!unconfirmedEmail) return;
+      const b = document.getElementById("loginResendBtn");
+      b.disabled = true; b.textContent = "جاري إعادة الإرسال...";
+      try {
+        const { error } = await window.sb.auth.resend({ type: "signup", email: unconfirmedEmail });
+        if (error) throw error;
+        showAlert("loginAlert", "تم إرسال رابط التحقق إلى بريدك الإلكتروني بنجاح. يرجى فحص البريد الوارد ورسائل Spam.", "success");
+      } catch (err) {
+        showAlert("loginAlert", "تعذر إرسال رسالة التحقق: " + (err.message || "حاول لاحقاً."));
+      } finally {
+        b.disabled = false; b.textContent = "إعادة إرسال رسالة تأكيد البريد الإلكتروني";
+      }
+    });
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const guard = getLockState();
+      if (guard.until && Date.now() < guard.until) {
+        const sec = Math.ceil((guard.until - Date.now()) / 1000);
+        return showAlert("loginAlert", `تم إيقاف محاولات الدخول مؤقتاً لحماية حسابك. يرجى الانتظار ${sec} ثانية ثم المحاولة مجدداً.`);
+      }
+
+      const btn = document.getElementById("loginBtn");
+      btn.disabled = true;
+      btn.textContent = "جاري التحقق...";
+      document.getElementById("loginResendWrap").style.display = "none";
+
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+
+      const { data, error } = await window.sb.auth.signInWithPassword({ email, password });
+      if (error || !data?.user) {
+        if (error && /email not confirmed/i.test(error.message)) {
+          unconfirmedEmail = email;
+          document.getElementById("loginResendWrap").style.display = "flex";
+          showAlert("loginAlert", "حسابك بانتظار التحقق من البريد الإلكتروني. يرجى تأكيد الرسالة المرسلة إلى بريدك أو إعادة إرسالها أدناه.");
+        } else {
+          const nextCount = (guard.count || 0) + 1;
+          if (nextCount >= MAX_ATTEMPTS) {
+            setLockState({ count: 0, until: Date.now() + LOCK_MS });
+            showAlert("loginAlert", "تجاوزت عدد محاولات الدخول الفاشلة. يرجى الانتظار 60 ثانية قبل المحاولة مرة أخرى.");
+          } else {
+            setLockState({ count: nextCount, until: 0 });
+            showAlert("loginAlert", "البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مجدداً.");
+          }
+        }
+        btn.disabled = false;
+        btn.textContent = "تسجيل الدخول";
+        return;
+      }
+
+      // Reset brute-force counter on valid credentials
+      setLockState({ count: 0, until: 0 });
+
+      let { data: profile, error: profErr } = await window.sb
+        .from("profiles")
+        .select("*")
+        .eq("id", data.user.id)
+        .maybeSingle();
+
+      // Self-heal: if user exists in Auth but missing in profiles table, create/restore profile automatically
+      if (!profErr && !profile) {
+        const meta = data.user.user_metadata || {};
+        const safeRole = "student";
+        const rpcRes = await window.sb.rpc("complete_signup_profile", {
+          p_full_name: meta.full_name || data.user.email.split("@")[0],
+          p_whatsapp: meta.whatsapp || null,
+          p_region: meta.region || null,
+          p_university: meta.university || null,
+          p_college: meta.college || null,
+          p_major: meta.major || null,
+          p_study_year: meta.study_year || null,
+          p_role: safeRole,
+          p_avatar_path: null,
+          p_avatar_settings: null
+        });
+        if (rpcRes.error) {
+          await window.sb.from("profiles").upsert({
+            id: data.user.id,
+            email: data.user.email,
+            full_name: meta.full_name || data.user.email.split("@")[0],
+            whatsapp: meta.whatsapp || null,
+            role: safeRole,
+            is_active: true
+          });
+        }
+        const retry = await window.sb.from("profiles").select("*").eq("id", data.user.id).maybeSingle();
+        profile = retry.data;
+        profErr = retry.error;
+      }
+
+      if (profErr || !profile) {
+        const errHint = profErr?.message ? ` (${profErr.message})` : "";
+        showAlert("loginAlert", "تعذر قراءة بيانات الحساب من قاعدة البيانات. يرجى تشغيل كود الإصلاح في Supabase أو التواصل مع إدارة BRISK." + errHint);
+        btn.disabled = false;
+        btn.textContent = "تسجيل الدخول";
+        return;
+      }
+
+      // Auto-fill any empty registration fields from user_metadata or pending local backup
+      try {
+        const meta = data.user.user_metadata || {};
+        let pending = {};
+        try {
+          const rawP = sessionStorage.getItem("brisk_pending_signup") || localStorage.getItem("brisk_pending_signup") || "{}";
+          const parsedP = JSON.parse(rawP) || {};
+          if (parsedP.email && data.user.email && parsedP.email.toLowerCase() === data.user.email.toLowerCase()) pending = parsedP;
+        } catch (_) {}
+        const syncUpd = {};
+        ["full_name", "whatsapp", "region", "university", "college", "major", "study_year"].forEach(k => {
+          const val = (pending[k] && String(pending[k]).trim()) || (meta[k] && String(meta[k]).trim()) || "";
+          if ((!profile[k] || !String(profile[k]).trim()) && val) syncUpd[k] = val;
+        });
+        if (Object.keys(syncUpd).length > 0) {
+          await window.sb.from("profiles").update(syncUpd).eq("id", data.user.id);
+          try { sessionStorage.removeItem("brisk_pending_signup"); localStorage.removeItem("brisk_pending_signup"); } catch (_) {}
+        }
+      } catch (_) {}
+
+      const st = profile.account_status || (profile.is_active === false ? "suspended" : "approved");
+      if (st === "rejected") {
+        await window.sb.auth.signOut();
+        const reason = profile.rejection_reason ? ` — السبب: ${profile.rejection_reason}` : "";
+        showAlert("loginAlert", "هذا الحساب غير مصرح له بالدخول حالياً" + reason);
+        btn.disabled = false;
+        btn.textContent = "تسجيل الدخول";
+        return;
+      }
+      if (st === "suspended" || profile.is_active === false) {
+        await window.sb.auth.signOut();
+        showAlert("loginAlert", "حسابك موقوف حالياً من قِبل الإدارة. يرجى التواصل مع إدارة BRISK.");
+        btn.disabled = false;
+        btn.textContent = "تسجيل الدخول";
+        return;
+      }
+
+      let dest = ROLE_DESTINATIONS[profile.role] || "./dashboard.html"; if (profile.role === "student") { try { const ic = JSON.parse(localStorage.getItem("brisk_intended_course") || sessionStorage.getItem("brisk_intended_course") || "null"); if (ic?.id) dest = `./student-portal.html?tab=courses&enroll=${encodeURIComponent(ic.id)}`; } catch (_) {} } window.location.href = dest;
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>جاري التوجيه | منصة BRISK</title>
+  <meta name="theme-color" content="#4C2481" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" href="./brisk-logo.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./portal-styles.css" />
+</head>
+<body style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;">
+  <div class="card" style="max-width:440px;width:100%;text-align:center;padding:34px 24px;">
+    <img src="./brisk-logo.png" alt="BRISK" style="height:64px;margin-bottom:14px;" />
+    <h2 style="color:var(--purple);margin-bottom:8px;">منصة شركة بريسك | BRISK</h2>
+    <p id="statusMsg" style="color:var(--text-muted);font-size:15px;">جاري التحقق من صلاحيات حسابك وتوجيهك إلى بوابتك...</p>
+    <div id="fallbackActions" style="margin-top:18px;display:none;">
+      <a href="./login.html" class="btn btn-primary">تسجيل الدخول</a>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./supabase-config.js"></script>
+  <script>
+    (async () => {
+      try {
+        const { data: { session } } = await window.sb.auth.getSession();
+        if (!session) {
+          window.location.href = "./login.html";
+          return;
+        }
+        let { data: profile, error } = await window.sb
+          .from("profiles")
+          .select("*")
+          .eq("id", session.user.id)
+          .maybeSingle();
+
+        if (!error && !profile) {
+          const meta = session.user.user_metadata || {};
+          await window.sb.rpc("complete_signup_profile", {
+            p_full_name: meta.full_name || session.user.email.split("@")[0],
+            p_whatsapp: meta.whatsapp || null,
+            p_region: meta.region || null,
+            p_university: meta.university || null,
+            p_college: meta.college || null,
+            p_major: meta.major || null,
+            p_study_year: meta.study_year || null,
+            p_role: "student",
+            p_avatar_path: null,
+            p_avatar_settings: null
+          });
+          const retry = await window.sb.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
+          profile = retry.data;
+          error = retry.error;
+        }
+
+        if (error) {
+          document.getElementById("statusMsg").textContent = "تعذر قراءة بيانات الحساب: " + error.message;
+          document.getElementById("fallbackActions").style.display = "block";
+          return;
+        }
+
+        if (profile && (profile.is_active === false || profile.account_status === "suspended" || profile.account_status === "rejected")) {
+          await window.sb.auth.signOut();
+          document.getElementById("statusMsg").textContent = "حسابك موقوف مؤقتاً، يرجى التواصل مع إدارة BRISK.";
+          document.getElementById("fallbackActions").style.display = "block";
+          return;
+        }
+
+        const role = (profile && profile.role) || "student";
+        const routes = {
+          admin: "./admin-dashboard.html",
+          super_admin: "./admin-dashboard.html",
+          trainer: "./trainer-portal.html",
+          employee: "./employee-portal.html",
+          student: "./student-portal.html"
+        };
+        let dest = routes[role] || "./student-portal.html"; if (role === "student") { try { const ic = JSON.parse(localStorage.getItem("brisk_intended_course") || sessionStorage.getItem("brisk_intended_course") || "null"); if (ic?.id) dest = `./student-portal.html?tab=courses&enroll=${encodeURIComponent(ic.id)}`; } catch (_) {} } window.location.href = dest;
+      } catch (err) {
+        document.getElementById("statusMsg").textContent = "حدث خطأ غير متوقع، يرجى إعادة تسجيل الدخول.";
+        document.getElementById("fallbackActions").style.display = "block";
+      }
+    })();
+  </script>
+</body>
+</html>
